@@ -1,0 +1,22 @@
+# Node.js
+node_modules/
+dist/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+audio_cache/
+memory.db
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+temp_unzip/
+*.zip
+*.rar

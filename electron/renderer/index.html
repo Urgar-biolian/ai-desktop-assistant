@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI 桌宠</title>
+  <!-- 1. 先引入 PixiJS -->
+  <script src="./assets/js/pixi.min.js"></script>
+  <!-- 2. 再引入 Cubism SDKs -->
+  <script src="./assets/js/live2dcubismcore.min.js"></script>
+  <script src="./assets/js/live2d.min.js"></script>
+  <!-- 3. 最后引入 Display 插件 -->
+  <script src="./assets/js/pixi-live2d-display.min.js"></script>
+  <style>
+    body {
+        margin: 0;
+        padding: 0; 
+        /* 背景改为完全透明，让元素浮在桌面上 */
+        background-color: transparent;
+        font-family: 'Microsoft YaHei', sans-serif;
+        height: 100vh;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column; /* 垂直布局：模型在上，聊天在下 */
+        overflow: hidden;
+      }
+      
+      /* Live2D 画布区域 */
+      #live2d-container {
+        width: 100%;
+        height: 400px; /* 固定高度给模型 */
+        position: relative;
+        /* 允许点击穿透 canvas 空白处 */
+        pointer-events: auto;
+        z-index: 1;
+      }
+      #live2d-canvas {
+        width: 100%;
+        height: 100%;
+      }
+
+      /* 聊天区域 */
+      #chat-container {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        padding: 10px;
+        z-index: 2;
+        /* 半透明背景，让文字更清晰 */
+        background: rgba(255, 255, 255, 0.8);
+        border-top-left-radius: 15px;
+        border-top-right-radius: 15px;
+        box-shadow: 0 -2px 10px rgba(0,0,0,0.1);
+        /* 关键：允许鼠标交互 */
+        pointer-events: auto;
+        /* 关键：允许 Flex 子项收缩，防止内容撑开容器导致无法滚动 */
+        min-height: 0; 
+        overflow: hidden;
+      }
+
+    /* 聊天记录区域 */
+    #chat-history {
+      flex: 1;
+      overflow-y: auto;
+      margin-bottom: 10px;
+      padding-right: 5px;
+      /* 关键：确保在 Flex 容器中能正确滚动 */
+      min-height: 0;
+    }
+    /* 美化滚动条 */
+    #chat-history::-webkit-scrollbar {
+      width: 8px; /* 稍微加宽 */
+      display: block;
+    }
+    #chat-history::-webkit-scrollbar-thumb {
+      background: rgba(0,0,0,0.4); /* 加深颜色，更明显 */
+      border-radius: 4px;
+    }
+    #chat-history::-webkit-scrollbar-thumb:hover {
+      background: rgba(0,0,0,0.6);
+    }
+
+    /* 消息气泡通用样式 */
+    .msg {
+      max-width: 80%;
+      padding: 8px 12px;
+      margin-bottom: 8px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.5;
+      word-wrap: break-word;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.1);
+      animation: fadeIn 0.3s ease;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 用户消息：右侧，蓝色 */
+    .msg.user {
+      align-self: flex-end;
+      background-color: #007bff;
+      color: white;
+      margin-left: auto;
+      border-bottom-right-radius: 2px;
+    }
+
+    /* AI 消息：左侧，白色 */
+    .msg.ai {
+      align-self: flex-start;
+      background-color: rgba(255, 255, 255, 0.95);
+      color: #333;
+      margin-right: auto;
+      border-bottom-left-radius: 2px;
+    }
+
+    /* 输入区域容器 */
+    #input-container {
+      background-color: rgba(255, 255, 255, 0.9);
+      padding: 8px;
+      border-radius: 20px;
+      display: flex;
+      align-items: center;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+      /* 允许拖拽整个输入条移动窗口，但输入框本身除外 */
+      -webkit-app-region: drag;
+    }
+    
+    #input-area {
+      flex: 1;
+      display: flex;
+      -webkit-app-region: no-drag;
+    }
+
+    input {
+      flex: 1;
+      padding: 8px;
+      border: none;
+      background: transparent;
+      outline: none;
+      font-size: 14px;
+    }
+
+    button {
+      margin-left: 5px;
+      padding: 6px 12px;
+      cursor: pointer;
+      border: none;
+      border-radius: 15px;
+      background-color: #007bff;
+      color: white;
+      font-size: 12px;
+      transition: background 0.2s;
+    }
+    button:hover {
+      background-color: #0056b3;
+    }
+    
+    /* 设置按钮（齿轮） */
+    #settings-btn {
+      background-color: transparent;
+      color: #666;
+      font-size: 16px;
+      padding: 5px;
+      margin-right: 5px;
+      /* 关键修复：让按钮区域不可拖拽，从而可以点击 */
+      -webkit-app-region: no-drag;
+      cursor: pointer;
+      z-index: 10;
+    }
+    #settings-btn:hover {
+      color: #333;
+      background-color: rgba(0,0,0,0.05);
+    }
+    
+    /* 麦克风按钮 */
+    #mic-btn {
+      margin-right: 5px;
+      padding: 6px 10px;
+      background-color: transparent;
+      color: #666;
+      border: 1px solid #ddd;
+      border-radius: 50%;
+      cursor: pointer;
+      font-size: 16px;
+      transition: all 0.2s;
+    }
+    #mic-btn.recording {
+      background-color: #dc3545;
+      color: white;
+      border-color: #dc3545;
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.4); }
+      70% { box-shadow: 0 0 0 10px rgba(220, 53, 69, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0); }
+    }
+
+    /* 思考过程折叠样式 */
+    .think-block {
+      font-size: 12px;
+      color: #999;
+      background: rgba(0,0,0,0.03);
+      padding: 6px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      border-left: 3px solid #ddd;
+    }
+    .think-block summary {
+      cursor: pointer;
+      font-weight: bold;
+      opacity: 0.7;
+    }
+    /* 默认只显示摘要，展开后显示内容 */
+    .think-content {
+      margin-top: 5px;
+      white-space: pre-wrap; /* 保留换行 */
+    }
+  </style>
+</head>
+<body>
+  <!-- 上方 Live2D 画布 -->
+  <div id="live2d-container">
+    <canvas id="live2d-canvas"></canvas>
+    <div id="loading-tip" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 12px; color: #666;">模型加载中...</div>
+  </div>
+
+  <!-- 下方聊天区域 -->
+  <div id="chat-container">
+    <!-- 聊天记录容器 -->
+    <div id="chat-history">
+      <div class="msg ai">你好呀！我是你的小助理。</div>
+    </div>
+
+    <!-- 底部操作区 -->
+    <div id="input-container">
+      <button id="settings-btn" title="设置">⚙️</button>
+      <div id="input-area">
+        <input type="text" id="msg-input" placeholder="和我聊聊吧..." />
+        <button id="mic-btn" title="按住说话">🎤</button>
+        <button id="send-btn">发送</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置面板 (Modal) -->
+  <div id="settings-modal" style="display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 80%; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 5px 20px rgba(0,0,0,0.2); z-index: 100; -webkit-app-region: no-drag;">
+    <h3 style="margin-top: 0;">设置</h3>
+    <div style="margin-bottom: 15px;">
+      <label>你的称呼：</label>
+      <input type="text" id="username-input" style="border: 1px solid #ccc; width: 100%; margin-top: 5px; padding: 5px; border-radius: 4px;">
+    </div>
+    <div style="margin-bottom: 15px;">
+      <label style="display: flex; align-items: center; cursor: pointer;">
+        <input type="checkbox" id="auto-tts-check" style="width: auto; margin-right: 8px;">
+        自动朗读回复 (开启声音)
+      </label>
+    </div>
+    <div style="display: flex; gap: 10px; justify-content: flex-end;">
+      <button onclick="clearMemory()" style="background-color: #dc3545;">清空记忆</button>
+      <button onclick="saveSettings()" style="background-color: #28a745;">保存</button>
+      <button onclick="toggleSettings()" style="background-color: #6c757d;">关闭</button>
+    </div>
+  </div>
+
+  <script>
+    const input = document.getElementById('msg-input');
+    const sendBtn = document.getElementById('send-btn');
+    const history = document.getElementById('chat-history');
+    const settingsModal = document.getElementById('settings-modal');
+
+    // 初始化 Live2D
+    (async function initLive2D() {
+      const app = new PIXI.Application({
+        view: document.getElementById('live2d-canvas'),
+        autoStart: true,
+        backgroundAlpha: 0,
+        resizeTo: document.getElementById('live2d-canvas')
+      });
+
+      // 加载模型 (使用本地路径)
+      // 路径相对于 renderer/index.html，assets 就在同级目录下
+      const modelUrl = './assets/model/haru/haru_greeter_t03.model3.json';
+      
+      try {
+        const model = await PIXI.live2d.Live2DModel.from(modelUrl);
+        app.stage.addChild(model);
+
+        // 封装调整逻辑，方便 resize 调用
+        function resizeModel() {
+            const canvasWidth = app.view.width;
+            const canvasHeight = app.view.height;
+            
+            // 调整模型位置和大小 (使用 anchor 对齐)
+            // 将锚点设为中心 (0.5, 0.5)，方便居中定位
+            model.anchor.set(0.5, 0.5);
+            
+            // 缩放：让模型高度占画布的 80%
+            const scale = (canvasHeight * 0.8) / 4500; // 4500 是原始高度，或者用 model.internalModel.originalHeight
+            model.scale.set(scale);
+            
+            // 定位：Canvas 中心
+            model.x = canvasWidth / 2;
+            model.y = canvasHeight / 2 + (canvasHeight * 0.1); //稍微往下一点，让脚在底部附近
+
+            console.log("Resized Model:", { 
+                canvas: [canvasWidth, canvasHeight],
+                model: [model.width, model.height],
+                pos: [model.x, model.y]
+            });
+        }
+
+        // 初始调整
+        resizeModel();
+        
+        // 监听窗口大小变化
+        window.addEventListener('resize', () => {
+            app.resize(); // Pixi 自动调整 Canvas 大小
+            resizeModel(); // 我们手动调整模型位置
+        });
+
+        // 打印所有动作组，方便调试
+        console.log("Available Motion Groups:", Object.keys(model.internalModel.motionManager.definitions));
+
+        // 绑定点击事件 (增强版)
+        model.on('hit', (hitAreas) => {
+          console.log('Hit Areas Triggered:', hitAreas);
+          if (hitAreas.includes('body') || hitAreas.includes('Body')) {
+            model.motion('Tap');
+          } else if (hitAreas.includes('head') || hitAreas.includes('Head')) {
+            model.motion('Tap');
+          }
+        });
+
+        // 兜底点击事件：如果 HitArea 没触发，点击模型任意位置也给个反应
+        // 注意：pixi-live2d-display 的 hit 事件依赖于模型定义的 HitArea
+        // 如果模型没有 HitArea，我们需要用 pointertap
+        model.interactive = true;
+        model.on('pointertap', (e) => {
+            console.log("Model Clicked (PointerTap)", e.global);
+            // 如果没有正在播放的动作，随机来一个
+            model.motion('Tap'); 
+        });
+        
+        // 暴露给全局，方便口型同步调用
+        window.l2dModel = model;
+        
+        // 隐藏 loading
+        document.getElementById('loading-tip').style.display = 'none';
+
+      } catch (e) {
+        console.error("Live2D Load Error:", e);
+        document.getElementById('loading-tip').textContent = "模型加载失败";
+        document.getElementById('loading-tip').style.color = "red";
+      }
+    })();
+
+    // ... (渲染循环代码保持不变) ...
+    let currentAiDiv = null; 
+    let tokenBuffer = ''; 
+    let isRendering = false; 
+    let fullResponseText = ''; // 记录完整的 AI 回复用于 TTS
+
+    function renderLoop() {
+      if (!currentAiDiv || !tokenBuffer) {
+        isRendering = false;
+        return;
+      }
+      
+      // 简单的 <think> 标签处理：如果检测到 </think>，可以尝试折叠（这里先简单追加）
+      // TODO: 后续可以做更复杂的正则解析来美化 <think>
+      currentAiDiv.textContent += tokenBuffer;
+      tokenBuffer = ''; 
+      history.scrollTop = history.scrollHeight;
+      requestAnimationFrame(renderLoop);
+    }
+    
+    // ... (onChatStreamReply 代码保持不变) ...
+    window.api.onChatStreamReply((data) => {
+      if (!currentAiDiv) {
+        currentAiDiv = document.createElement('div');
+        currentAiDiv.className = 'msg ai';
+        history.appendChild(currentAiDiv);
+        fullResponseText = ''; // 新对话开始，清空
+      }
+
+      if (data.error) {
+        currentAiDiv.textContent = `系统: ${data.error}`;
+        currentAiDiv.style.color = 'red';
+        currentAiDiv = null;
+      } else if (data.token) {
+        tokenBuffer += data.token;
+        fullResponseText += data.token; // 累加完整文本
+        if (!isRendering) {
+          isRendering = true;
+          requestAnimationFrame(renderLoop);
+        }
+      } else if (data.done) {
+        if (tokenBuffer) {
+            currentAiDiv.textContent += tokenBuffer;
+            tokenBuffer = '';
+            // 渲染完成后，处理格式化（折叠 think）
+            currentAiDiv.innerHTML = formatMessage(currentAiDiv.textContent);
+            history.scrollTop = history.scrollHeight;
+        } else {
+             // 如果 buffer 空了但 div 还有内容，也处理一下格式化
+             currentAiDiv.innerHTML = formatMessage(currentAiDiv.textContent);
+        }
+        
+        // 对话结束，检查是否需要朗读
+        const autoTTS = document.getElementById('auto-tts-check').checked;
+        if (autoTTS && fullResponseText) {
+            playTTS(fullResponseText);
+        }
+
+        currentAiDiv = null; 
+        isRendering = false;
+      }
+    });
+    
+    // 播放 TTS 并同步口型，同时解析动作指令
+    async function playTTS(text) {
+        try {
+            // 1. 提取并移除 <think> 标签 (思考过程不朗读)
+            let cleanText = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+            
+            // 2. 提取并移除 <action> 标签 (动作指令不朗读，而是执行)
+            const actionRegex = /<action>\s*(.*?)\s*<\/action>/gi;
+            let match;
+            while ((match = actionRegex.exec(cleanText)) !== null) {
+                const actionName = match[1].trim(); // 去除空格
+                console.log("AI Request Action:", actionName);
+                if (window.l2dModel) {
+                    try { 
+                        // 尝试执行动作，如果动作名不存在，打印警告
+                        // 对于 Haru 模型，常见动作是 TapBody, FlickHead, Shake, Idle
+                        // 如果 AI 输出了中文（如“摇头”），需要映射
+                        // 注意：当前 Haru 模型只有 Tap 和 Idle 两个动作组
+                        const motionMap = {
+                            '摇头': 'Tap',
+                            '点头': 'Tap',
+                            '害羞': 'Tap',
+                            '开心': 'Tap',
+                            'TapBody': 'Tap',
+                            'FlickHead': 'Tap',
+                            'Shake': 'Tap'
+                        };
+                        let mappedAction = motionMap[actionName] || actionName;
+                        
+                        // 检查动作是否存在，不存在则回退到 Tap
+                        const availableMotions = Object.keys(window.l2dModel.internalModel.motionManager.definitions);
+                        if (!availableMotions.includes(mappedAction)) {
+                            console.warn(`Motion ${mappedAction} not found, falling back to Tap`);
+                            mappedAction = 'Tap';
+                        }
+                        
+                        if (availableMotions.includes(mappedAction)) {
+                             window.l2dModel.motion(mappedAction); 
+                             console.log("Executing Motion:", mappedAction);
+                        } else {
+                             console.warn("Motion still not found:", mappedAction);
+                        }
+                    } catch (e) { 
+                        console.warn("Motion Execution Failed:", e); 
+                    }
+                }
+            }
+            cleanText = cleanText.replace(actionRegex, '').trim();
+
+            // 3. 提取并移除 <cmd> 标签 (系统控制指令)
+            const cmdRegex = /<cmd>(.*?)<\/cmd>/gi;
+            while ((match = cmdRegex.exec(cleanText)) !== null) {
+                const cmdContent = match[1]; // e.g., "open_app:browser"
+                const [tool, args] = cmdContent.split(':');
+                console.log("Triggering Tool:", tool, args);
+                
+                // 调用后端执行工具
+                fetch('http://127.0.0.1:11435/v1/tools/execute', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tool: tool, args: args || "" })
+                }).then(res => res.json()).then(data => {
+                    console.log("Tool Result:", data);
+                    
+                    // 反馈 Loop: 将工具执行结果发回给 AI
+                    // 但这次我们不让 AI 朗读结果，而是让它根据结果生成新的回复
+                    // 注意：为了避免无限循环，这里需要谨慎。通常工具结果只是作为 System Message 插入历史。
+                    // 这里简化逻辑：直接把结果当做 User Message 发回去，带上特殊标记
+                    // 例如： "系统通知：工具 execution_result: ..."
+                    
+                    const toolFeedback = `(系统通知: 工具 ${tool} 执行结果: ${data.result})`;
+                    sendMessage(toolFeedback, 'tool'); // 需要修改 sendMessage 支持 role 参数
+                });
+            }
+            cleanText = cleanText.replace(cmdRegex, '').trim();
+
+            if (!cleanText) return;
+
+            console.log("TTS Text:", cleanText);
+
+            const res = await fetch('http://127.0.0.1:11435/v1/audio/tts', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text: cleanText })
+            });
+            const data = await res.json();
+            if (data.audio_url) {
+                const audio = new Audio(data.audio_url);
+                audio.crossOrigin = "anonymous"; // 允许跨域分析音频
+
+                // 创建 AudioContext 进行频谱分析
+                const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 256;
+                
+                const source = audioCtx.createMediaElementSource(audio);
+                source.connect(analyser);
+                analyser.connect(audioCtx.destination);
+
+                const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+                // 口型同步循环
+                function syncLip() {
+                    if (audio.paused || audio.ended) {
+                        // 停止说话时闭嘴
+                        if (window.l2dModel && window.l2dModel.internalModel) {
+                            window.l2dModel.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', 0);
+                        }
+                        return;
+                    }
+
+                    analyser.getByteFrequencyData(dataArray);
+                    // 计算平均音量
+                    let sum = 0;
+                    for (let i = 0; i < dataArray.length; i++) {
+                        sum += dataArray[i];
+                    }
+                    const average = sum / dataArray.length;
+                    
+                    // 映射音量 (0-255) 到 Live2D 参数 (0-1)
+                    // 稍微放大一点系数，让嘴巴动得更明显
+                    const openValue = Math.min(1, (average / 100) * 2.5);
+
+                    if (window.l2dModel && window.l2dModel.internalModel) {
+                        // Cubism 4 参数名通常是 ParamMouthOpenY
+                        window.l2dModel.internalModel.coreModel.setParameterValueById('ParamMouthOpenY', openValue);
+                    }
+
+                    requestAnimationFrame(syncLip);
+                }
+
+                audio.onplay = () => {
+                    audioCtx.resume();
+                    syncLip();
+                    // 说话时触发随机动作
+                    if (window.l2dModel) {
+                        window.l2dModel.motion('TapBody'); 
+                    }
+                };
+
+                audio.play();
+            }
+        } catch (e) {
+            console.error("TTS Play Error:", e);
+        }
+    }
+    
+    // 格式化消息内容，处理 <think> 标签
+    function formatMessage(text) {
+        // 将 <think>...</think> 替换为折叠组件
+        return text.replace(/<think>([\s\S]*?)<\/think>/gi, (match, content) => {
+            return `<details class="think-block"><summary>思考过程 (点击展开)</summary><div class="think-content">${content}</div></details>`;
+        });
+    }
+
+    // 发送消息
+    async function sendMessage(text = "", role = "user") {
+        const input = document.getElementById('msg-input');
+        const msgText = text || input.value.trim();
+        if (!msgText) return;
+
+        // 如果是用户手动发送，清空输入框
+        if (!text) input.value = '';
+
+        // 显示消息
+        if (role === 'user') {
+            const userDiv = document.createElement('div');
+            userDiv.className = 'msg user';
+            userDiv.textContent = msgText;
+            history.appendChild(userDiv);
+            history.scrollTop = history.scrollHeight;
+        } else if (role === 'tool') {
+            // 工具反馈可以选择隐式处理，或者显示灰色的系统消息
+            console.log("Sending tool feedback:", msgText);
+            // addMessageToHistory(msgText, 'system'); // 可选：显示系统消息
+        }
+
+        // 调用后端流式接口
+        try {
+            // 使用 window.api.startChatStream 已经封装了 IPC 通信，但它目前只支持 message 参数
+            // 为了支持 role 参数，我们需要修改 electron/main/index.js 和 preload.js 或者直接在这里用 fetch
+            // 鉴于之前逻辑混用了 window.api 和 fetch，为了最快实现，这里直接用 fetch 调用 localhost
+            // 这样就不需要动 preload 了
+            
+            // 注意：因为我们绕过了 window.api.startChatStream，所以需要手动触发 onChatStreamReply 的逻辑
+            // 或者，更简单的：直接复用 fetch，然后手动处理流
+            
+            // 为了保持一致性，我们还是走 window.api 吧，但是得先去修改 preload 和 main
+            // 等等，用户之前说“不需要反复确认”，为了避免修改太多文件导致风险，
+            // 我这里直接用 fetch 实现一个简易的流式读取，模拟 onChatStreamReply
+            
+            const response = await fetch('http://127.0.0.1:11435/v1/chat/stream', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: msgText, role: role })
+            });
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            
+            // 模拟开始
+            window.api.triggerChatReply({ token: "" }); // 触发创建 div
+
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                const chunk = decoder.decode(value);
+                // 后端返回的是 SSE 格式: "data: {...}\n\n"
+                 // 所以这里需要按行分割，并去掉 "data: " 前缀
+                 
+                 const lines = chunk.split('\n');
+                 for (const line of lines) {
+                     let cleanLine = line.trim();
+                     if (!cleanLine) continue;
+                     
+                     // 兼容各种 SSE 格式 (data: {...} 或 data:{...})
+                     if (cleanLine.startsWith('data:')) {
+                         cleanLine = cleanLine.replace(/^data:\s*/, '').trim();
+                     }
+                     
+                     if (cleanLine === '[DONE]') {
+                         window.api.triggerChatReply({ done: true });
+                         return; // 结束
+                     }
+
+                     try {
+                         const data = JSON.parse(cleanLine);
+                         // 手动触发渲染回调
+                         window.api.triggerChatReply(data);
+                     } catch (e) {
+                         console.warn("JSON Parse Error:", e, cleanLine);
+                     }
+                 }
+            }
+            
+            // 模拟结束
+            window.api.triggerChatReply({ done: true });
+
+        } catch (e) {
+            console.error("Chat Error:", e);
+            window.api.triggerChatReply({ error: e.toString() });
+        }
+    }
+
+    sendBtn.addEventListener('click', () => sendMessage());
+    input.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendMessage();
+    });
+
+    // 录音相关
+    const micBtn = document.getElementById('mic-btn');
+    let mediaRecorder = null;
+    let audioChunks = [];
+
+    micBtn.addEventListener('mousedown', startRecording);
+    micBtn.addEventListener('mouseup', stopRecording);
+    micBtn.addEventListener('mouseleave', stopRecording); // 移出也停止
+
+    async function startRecording() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            alert('您的环境不支持录音 (请检查麦克风权限)');
+            return;
+        }
+        
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            mediaRecorder = new MediaRecorder(stream);
+            audioChunks = [];
+
+            mediaRecorder.ondataavailable = event => {
+                audioChunks.push(event.data);
+            };
+
+            mediaRecorder.onstop = async () => {
+                // 如果录音时间太短，可能是误触
+                if (audioChunks.length === 0) return;
+                
+                const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                // 发送给后端识别
+                await transcribeAudio(audioBlob);
+                
+                // 停止所有轨道，释放麦克风
+                stream.getTracks().forEach(track => track.stop());
+            };
+
+            mediaRecorder.start();
+            micBtn.classList.add('recording');
+            input.placeholder = "正在听...";
+        } catch (err) {
+            console.error("Microphone Error:", err);
+            alert("无法访问麦克风");
+        }
+    }
+
+    function stopRecording() {
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+            mediaRecorder.stop();
+            micBtn.classList.remove('recording');
+            input.placeholder = "和我聊聊吧...";
+        }
+    }
+
+    async function transcribeAudio(blob) {
+        // 创建 FormData
+        const formData = new FormData();
+        // 注意：文件名后缀最好带上，faster-whisper 需要识别格式，虽然后端可以强转
+        formData.append('file', blob, 'recording.webm');
+
+        try {
+            // 显示“正在识别...”状态
+            const tempDiv = document.createElement('div');
+            tempDiv.className = 'msg user';
+            tempDiv.textContent = '🎤 (正在识别...)';
+            tempDiv.style.opacity = '0.7';
+            history.appendChild(tempDiv);
+            history.scrollTop = history.scrollHeight;
+
+            const res = await fetch('http://127.0.0.1:11435/v1/audio/transcribe', {
+                method: 'POST',
+                body: formData
+            });
+            const data = await res.json();
+            
+            // 移除临时提示
+            history.removeChild(tempDiv);
+
+            if (data.text) {
+                // 识别成功，直接发送
+                input.value = data.text;
+                sendMessage();
+            }
+        } catch (e) {
+            console.error("Transcribe Error:", e);
+            alert("语音识别失败");
+        }
+    }
+
+    // 设置相关逻辑
+    const settingsBtn = document.getElementById('settings-btn');
+    settingsBtn.addEventListener('click', toggleSettings);
+
+    function toggleSettings() {
+      const isHidden = settingsModal.style.display === 'none';
+      settingsModal.style.display = isHidden ? 'block' : 'none';
+    }
+
+    // 需在 preload 中暴露 fetch API 或直接用 axios
+    // 这里暂时假设后续会在 preload 补充 set_name 接口，或者直接用 fetch 调用 localhost
+    async function saveSettings() {
+      const name = document.getElementById('username-input').value;
+      if (name) {
+        try {
+            await fetch('http://127.0.0.1:11435/v1/memory/set_name?name=' + encodeURIComponent(name), { method: 'POST' });
+            alert('设置已保存！AI 下次会叫你 ' + name);
+            toggleSettings();
+        } catch(e) {
+            alert('保存失败: ' + e);
+        }
+      }
+    }
+
+    async function clearMemory() {
+      if(confirm('确定要清空所有对话记忆吗？')) {
+        try {
+            await fetch('http://127.0.0.1:11435/v1/memory/clear', { method: 'POST' });
+            alert('记忆已清空');
+            history.innerHTML = '<div class="msg ai">记忆已重置。我是全新的小助理！</div>';
+            toggleSettings();
+        } catch(e) {
+            alert('操作失败: ' + e);
+        }
+      }
+    }
+  </script>
+</body>
+</html>
